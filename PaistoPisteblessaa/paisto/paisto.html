@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Paisto Piste Blessaa</title>
+<meta property="og:type" content="website">
+<meta property="og:title" content="Paisto Piste Blessaa">
+<meta property="og:description" content="Kerää paistopisteen parhaat herkut!">
+<meta property="og:url" content="https://hikkemine-dev.github.io/paisto/paisto.html">
+<meta name="theme-color" content="#090909">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="ad" href="https://oispakaljaa.com" target="_blank" rel="noopener">
+  <img src="juu.png" alt="Mainos">
+</a>
+<a class="ad-github" href="https://github.com/hikkemine-dev/paisto" target="_blank" rel="noopener">
+  <img src="github.png" alt="GitHub">
+</a>
+<div class="page"><div class="layout">
+<section class="game-side">
+  <div class="title-box"><h1>Paisto Piste Blessaa</h1></div><br>
+  <div class="desc-box"><p class="desc"><strong>Kerää paistopisteen parhaat herkut.</strong> Peli päättyy, kun siirtoja ei enää ole.</p></div>
+  <div class="scores"><div class="score"><small>PISTEET</small><b id="score">0</b></div><div class="score"><small>ENNÄTYS</small><b id="best">0</b></div><button class="score" id="shopBtn" type="button"><small>KAUPPA</small></button></div>
+  <div class="bar"><div style="display:flex;gap:7px"><button id="soundToggle" title="Äänet">🔊</button><button id="newGame">Uusi peli</button></div></div>
+  <div class="board" id="board">
+    <div class="overlay" id="gameOver">
+      <h2 id="gameOverTitle">Peli ohi</h2><p id="finalScore"></p>
+      <div id="nameForm"><div class="name-row"><input id="nameInput" maxlength="20" placeholder="Nimi"><button id="saveScore">Tallenna</button></div>
+      <div class="modal-actions"><button class="secondary" id="askipScore">Jatka ilman tallennusta</button></div></div>
+      <div id="savedActions" style="display:none"><button id="playAgain">Pelaa uudelleen</button></div>
+    </div>
+    <div class="overlay" id="shopOverlay">
+      <button class="close-btn" id="closeShop" type="button" aria-label="Sulje">✕</button>
+      <h2>Kauppa</h2>
+      <div class="shop-items">
+        <div class="shop-item">
+          <div><div class="shop-item-title">Osta Lisärivit 1</div></div>
+          <button class="buy-btn" id="buyTier1" type="button">10000 p</button>
+        </div>
+        <div class="shop-item">
+          <div><div class="shop-item-title">Osta Lisärivit 2</div></div>
+          <button class="buy-btn" id="buyTier2" type="button">25000 p</button>
+        </div>
+      </div>
+      <div class="status" id="shopStatus"></div>
+    </div>
+  </div>
+  <div class="footer">Paisto Piste Blessaa</div>
+</section>
+<aside class="leaderboard"><h2>TOP 10 PISTEET</h2><div id="leaderRows"><div class="empty">Ladataan tuloksia…</div></div><div class="status" id="boardStatus"></div></aside>
+</div></div>
+<audio id="moveSound" src="./sound.mp3" preload="auto"></audio>
+<script>
+(function(){
+"use strict";
+const unlocked=true;
+const SUPABASE_URL="https://jioyyqbhvaqddgxvksyd.supabase.co";
+const SUPABASE_KEY="sb_publishable_Lhjczv-7BmDY1xKhxVUz_Q_zg43QlSi";
+const COLS=4,MAX_ROWS=6,images=["paisto1.png","paisto2.png","paisto3.png","paisto4.png","paisto5.png","paisto6.png","paisto7.png","paisto8.png","paisto9.png","paisto10.png","paisto11.png","paisto12.png","paisto13.png","paisto14.png","paisto15.png"];
+images.forEach(src=>{let preload=new Image();preload.src=src});
+let ROWS=4;
+const board=document.getElementById("board"),scoreEl=document.getElementById("score"),bestEl=document.getElementById("best");
+const overlay=document.getElementById("gameOver"),finalScore=document.getElementById("finalScore"),nameInput=document.getElementById("nameInput"),gameOverTitle=document.getElementById("gameOverTitle");
+const nameForm=document.getElementById("nameForm"),savedActions=document.getElementById("savedActions"),leaderRows=document.getElementById("leaderRows"),statusEl=document.getElementById("boardStatus");
+const sound=document.getElementById("moveSound");
+const shopBtn=document.getElementById("shopBtn"),shopOverlay=document.getElementById("shopOverlay"),closeShop=document.getElementById("closeShop"),buyTier1=document.getElementById("buyTier1"),buyTier2=document.getElementById("buyTier2"),shopStatus=document.getElementById("shopStatus");
+let grid=[],score=0,best=Number(localStorage.getItem("paisto-best")||0),gameOver=false,touchStart=null,audioCtx=null,soundBuffer=null,brokeRecord=false,extraRows=0;
+let playerName=localStorage.getItem("paisto-player-name")||"";
+let personalBest=Number(localStorage.getItem("paisto-personal-best")||0);
+let legacyBest=Number(localStorage.getItem("paisto-best")||0);
+let soundOn=localStorage.getItem("paisto-sound")!=="0";
+if(!localStorage.getItem("paisto-v9-reset")){
+  localStorage.removeItem("paisto-best");
+  localStorage.removeItem("paisto-personal-best");
+  localStorage.removeItem("paisto-player-name");
+  localStorage.removeItem("paisto-extra-rows");
+  localStorage.removeItem("paisto-extra-cols");
+  localStorage.setItem("paisto-v9-reset","1");
+  personalBest=0;
+  playerName="";
+  best=0;
+} else {
+  best=personalBest;
+}
+bestEl.textContent=best;
+bestEl.textContent=best;
+
+function emptyGrid(){return Array.from({length:ROWS},()=>Array(COLS).fill(0))}
+function emptyCells(){let a=[];for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)if(!grid[r][c])a.push([r,c]);return a}
+function addTile(){let a=emptyCells();if(!a.length)return;let p=a[Math.floor(Math.random()*a.length)];grid[p[0]][p[1]]=1}
+function buildCells(){
+ board.querySelectorAll(".cell").forEach(x=>x.remove());
+ board.style.gridTemplateColumns=`repeat(${COLS},1fr)`;
+ board.style.aspectRatio=`${COLS} / ${ROWS}`;
+ let frag=document.createDocumentFragment();
+ for(let i=0;i<ROWS*COLS;i++){let d=document.createElement("div");d.className="cell";frag.appendChild(d)}
+ board.insertBefore(frag,board.firstChild);
+}
+function newGame(){extraRows=Math.min(Number(localStorage.getItem("paisto-extra-rows")||0),2);ROWS=4+extraRows;grid=emptyGrid();score=0;gameOver=false;brokeRecord=false;best=personalBest;overlay.classList.remove("show");shopOverlay.classList.remove("show");nameForm.style.display="block";savedActions.style.display="none";buildCells();addTile();addTile();render();updateShopUI()}
+function render(){
+ board.querySelectorAll(".tile").forEach(x=>x.remove());
+ let w=board.clientWidth,h=board.clientHeight,pad=parseFloat(getComputedStyle(board).paddingLeft),gap=parseFloat(getComputedStyle(board).gap);
+ let cellW=(w-pad*2-gap*(COLS-1))/COLS,cellH=(h-pad*2-gap*(ROWS-1))/ROWS;
+ for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){let v=grid[r][c];if(!v)continue;let t=document.createElement("div");t.className="tile";t.style.width=cellW+"px";t.style.height=cellH+"px";t.style.left=(pad+c*(cellW+gap))+"px";t.style.top=(pad+r*(cellH+gap))+"px";let img=document.createElement("img");img.src=images[Math.min(v,images.length)-1];img.alt="Paisto";img.loading="eager";img.decoding="async";img.addEventListener("error",()=>{if(!img.dataset.fallback){img.dataset.fallback="1";img.src=images[0]}});t.appendChild(img);board.appendChild(t)}
+ scoreEl.textContent=score;
+bestEl.textContent=Math.max(best,personalBest,score);
+}
+function slide(line){let a=line.filter(Boolean),out=[],gain=0;for(let i=0;i<a.length;i++){if(i+1<a.length&&a[i]===a[i+1]){let m=a[i]+1;if(m<=images.length){out.push(m);gain+=2**m}else{gain+=1000}i++}else out.push(a[i])}while(out.length<line.length)out.push(0);return{line:out,gained:gain}}
+function move(dir){
+ if(gameOver||!unlocked)return;
+ let before=JSON.stringify(grid),next=emptyGrid(),gain=0;
+ if(dir==="left"||dir==="right"){
+   for(let r=0;r<ROWS;r++){let line,res;
+     if(dir==="left"){line=grid[r].slice();res=slide(line);next[r]=res.line}
+     else{line=grid[r].slice().reverse();res=slide(line);next[r]=res.line.slice().reverse()}
+     gain+=res.gained;
+   }
+ } else {
+   for(let c=0;c<COLS;c++){let line,res;
+     if(dir==="up"){line=Array.from({length:ROWS},(_,r)=>grid[r][c]);res=slide(line);for(let r=0;r<ROWS;r++)next[r][c]=res.line[r]}
+     else{line=Array.from({length:ROWS},(_,r)=>grid[ROWS-1-r][c]);res=slide(line);res.line.reverse();for(let r=0;r<ROWS;r++)next[r][c]=res.line[r]}
+     gain+=res.gained;
+   }
+ }
+ if(JSON.stringify(next)===before)return;
+ grid=next;score+=gain;if(score>personalBest){
+  personalBest=score;
+  best=personalBest;
+  brokeRecord=true;
+  localStorage.setItem("paisto-personal-best",String(personalBest));
+}
+ addTile();render();playSound();
+ if(!canMove()){
+  gameOver=true;
+  finalScore.textContent="Pisteet: "+score;
+  if(!playerName){
+    gameOverTitle.textContent="Peli ohi";
+    nameForm.style.display="block";
+    savedActions.style.display="none";
+    overlay.classList.add("show");
+    setTimeout(()=>nameInput.focus(),100);
+  }else if(brokeRecord){
+    gameOverTitle.textContent="Uusi ennätys!";
+    nameForm.style.display="none";
+    savedActions.style.display="block";
+    overlay.classList.add("show");
+    saveKnownScore();
+  }else{
+    gameOverTitle.textContent="Hävisit pelin";
+    nameForm.style.display="none";
+    savedActions.style.display="block";
+    overlay.classList.add("show");
+  }
+}
+}
+function canMove(){if(emptyCells().length)return true;for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){if(c<COLS-1&&grid[r][c]===grid[r][c+1])return true;if(r<ROWS-1&&grid[r][c]===grid[r+1][c])return true}return false}
+function ensureAudio(){
+ try{
+   if(!audioCtx)audioCtx=new(window.AudioContext||window.webkitAudioContext)();
+   if(audioCtx.state==="suspended")audioCtx.resume();
+   return true;
+ }catch(e){return false}
+}
+function playSound(){
+ if(!soundOn)return;
+ if(soundBuffer&&ensureAudio()){
+   try{
+     let s=audioCtx.createBufferSource();
+     let g=audioCtx.createGain();
+     s.buffer=soundBuffer;
+     g.gain.value=0.8;
+     s.connect(g);g.connect(audioCtx.destination);s.start();
+     return;
+   }catch(e){}
+ }
+ try{sound.currentTime=0;sound.volume=0.8;let p=sound.play();if(p&&p.catch)p.catch(()=>{})}catch(e){}
+}
+function stopSound(){
+ try{sound.pause();sound.currentTime=0}catch(e){}
+ try{if(audioCtx&&audioCtx.state==="running")audioCtx.suspend()}catch(e){}
+}
+
+fetch("sound.mp3").then(r=>r.arrayBuffer()).then(b=>{audioCtx=audioCtx||new(window.AudioContext||window.webkitAudioContext)();return audioCtx.decodeAudioData(b)}).then(b=>soundBuffer=b).catch(()=>{});
+
+async function supabaseRequest(path,options={}){
+ const response=await fetch(`${SUPABASE_URL}/rest/v1/${path}`,{
+   ...options,
+   headers:{apikey:SUPABASE_KEY,...options.headers}
+ });
+ const body=await response.text();
+ if(!response.ok){
+   let message=body||`HTTP ${response.status}`;
+   try{const error=JSON.parse(body);message=error.message||error.details||message}catch(e){}
+   throw Error(message);
+ }
+ return body?JSON.parse(body):null;
+}
+
+async function loadScores(){
+ try{let scores=await supabaseRequest("scores?select=name,score&order=score.desc&limit=10",{cache:"no-store"});renderScores(scores||[]);statusEl.textContent=""}
+ catch(e){leaderRows.innerHTML='<div class="empty">Tuloksia ei voitu ladata.</div>';statusEl.textContent="Tulosten lataus epäonnistui: "+e.message}
+}
+function renderScores(scores){leaderRows.innerHTML="";if(!scores.length){leaderRows.innerHTML='<div class="empty">Ei vielä tuloksia.</div>';return}scores.slice(0,10).forEach((x,i)=>{let row=document.createElement("div");row.className="rank";let n=document.createElement("span");n.className="num";n.textContent=(i+1)+".";let name=document.createElement("span");name.className="name";name.textContent=x.name;let pts=document.createElement("span");pts.className="pts";pts.textContent=Number(x.score).toLocaleString("fi-FI");row.append(n,name,pts);leaderRows.appendChild(row)})}
+async function saveScore(){
+ let name=nameInput.value.trim();
+ if(!name){nameInput.focus();return}
+ let btn=document.getElementById("saveScore");
+ btn.disabled=true;btn.textContent="Tallennetaan…";
+ try{
+   await supabaseRequest("rpc/submit_score",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({p_name:name,p_score:score})});
+   playerName=name;
+   personalBest=score;
+   localStorage.setItem("paisto-player-name",playerName);
+   localStorage.setItem("paisto-personal-best",String(personalBest));
+   best=personalBest;
+   bestEl.textContent=best;
+   nameForm.style.display="none";
+   savedActions.style.display="block";
+   await loadScores();
+ }catch(e){
+   statusEl.textContent="Tallennus epäonnistui: "+e.message;
+   btn.disabled=false;btn.textContent="Tallenna";
+ }
+}
+
+async function saveKnownScore(){
+ if(!playerName)return;
+ try{
+   await supabaseRequest("rpc/submit_score",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({p_name:playerName,p_score:score})});
+   await loadScores();
+ }catch(e){
+   statusEl.textContent="Pisteen päivitys epäonnistui: "+e.message;
+ }
+}
+
+document.addEventListener("keydown",e=>{if(document.activeElement&&document.activeElement.tagName==="INPUT")return;let m={ArrowLeft:"left",ArrowRight:"right",ArrowUp:"up",ArrowDown:"down",a:"left",d:"right",w:"up",s:"down"}[e.key];if(m){e.preventDefault();move(m)}});
+board.addEventListener("touchstart",e=>{let t=e.changedTouches[0];touchStart={x:t.clientX,y:t.clientY}},{passive:true});
+board.addEventListener("touchend",e=>{if(!touchStart)return;let t=e.changedTouches[0],dx=t.clientX-touchStart.x,dy=t.clientY-touchStart.y;touchStart=null;if(Math.max(Math.abs(dx),Math.abs(dy))<25)return;move(Math.abs(dx)>Math.abs(dy)?(dx>0?"right":"left"):(dy>0?"down":"up"))},{passive:true});
+const soundToggle=document.getElementById("soundToggle");
+soundToggle.textContent=soundOn?"🔊":"🔇";
+soundToggle.title=soundOn?"Mykistä äänet":"Ota äänet käyttöön";
+soundToggle.onclick=()=>{
+ soundOn=!soundOn;
+ localStorage.setItem("paisto-sound",soundOn?"1":"0");
+ soundToggle.textContent=soundOn?"🔊":"🔇";
+ soundToggle.title=soundOn?"Mykistä äänet":"Ota äänet käyttöön";
+ if(!soundOn) stopSound();
+ else ensureAudio();
+};
+soundToggle.setAttribute("aria-pressed",String(!soundOn));
+document.getElementById("newGame").onclick=newGame;document.getElementById("playAgain").onclick=newGame;document.getElementById("askipScore").onclick=()=>{overlay.classList.remove("show");newGame()};document.getElementById("saveScore").onclick=saveScore;
+nameInput.addEventListener("keydown",e=>{if(e.key==="Enter")saveScore()});window.addEventListener("resize",render);
+
+function updateShopUI(){
+ shopStatus.textContent="";
+ if(extraRows>=1){buyTier1.disabled=true;buyTier1.textContent="Ostettu";}
+ else{buyTier1.disabled=false;buyTier1.textContent="10000 p";}
+ if(extraRows>=2){buyTier2.disabled=true;buyTier2.textContent="Ostettu";}
+ else if(extraRows<1){buyTier2.disabled=true;buyTier2.textContent="Osta ensin Lisärivit 1";}
+ else{buyTier2.disabled=false;buyTier2.textContent="25000 p";}
+}
+function buyExtraRow(cost,tier){
+ if(gameOver)return;
+ if(extraRows!==tier-1)return;
+ if(ROWS>=MAX_ROWS)return;
+ if(score<cost){shopStatus.textContent="Ei tarpeeksi pisteitä.";return;}
+ score-=cost;
+ grid.push(Array(COLS).fill(0));
+ ROWS++;
+ extraRows=tier;
+ localStorage.setItem("paisto-extra-rows",String(extraRows));
+ buildCells();
+ render();
+ updateShopUI();
+ shopStatus.textContent="Ostettu! Uusi rivi lisätty.";
+}
+shopBtn.onclick=()=>{shopOverlay.classList.add("show");updateShopUI()};
+closeShop.onclick=()=>{shopOverlay.classList.remove("show")};
+buyTier1.onclick=()=>buyExtraRow(10000,1);
+buyTier2.onclick=()=>buyExtraRow(25000,2);
+
+newGame();loadScores();setInterval(loadScores,15000);
+})();
+</script>
+</body>
+</html>
